@@ -552,10 +552,10 @@ static void Fax3ClearUnwritten(int has_buf, uint8_t *buf, tmsize_t occ)
 static int Fax3Decode1D(TIFF *tif, uint8_t *buf, tmsize_t occ, uint16_t s)
 {
     DECLARE_STATE(tif, sp, "Fax3Decode1D");
-    (void)s;
     /* buf is advanced as rows are decoded, so whether the caller supplied a
      * buffer at all has to be remembered here. */
     const int has_buf = (buf != NULL);
+    (void)s;
     if (occ % sp->b.rowbytes)
     {
         Fax3ClearUnwritten(has_buf, buf, occ);
@@ -647,10 +647,10 @@ static int Fax3Decode2D(TIFF *tif, uint8_t *buf, tmsize_t occ, uint16_t s)
 {
     DECLARE_STATE_2D(tif, sp, "Fax3Decode2D");
     int is1D; /* current line is 1d/2d-encoded */
-    (void)s;
     /* buf is advanced as rows are decoded, so whether the caller supplied a
      * buffer at all has to be remembered here. */
     const int has_buf = (buf != NULL);
+    (void)s;
     if (occ % sp->b.rowbytes)
     {
         Fax3ClearUnwritten(has_buf, buf, occ);
@@ -720,18 +720,16 @@ RUN_OVERFLOW: /* run array overflow, reported by the decoder macros */
 #undef SWAP
 
 #define FILL(n, cp)                                                            \
-    for (int32_t ifill = 0; ifill < (n); ++ifill)                              \
-    {                                                                          \
-        (cp)[ifill] = 0xff;                                                    \
-    }                                                                          \
-    (cp) += (n);
+    do {                                                                       \
+        memset((cp), 0xff, (size_t)(n));                                       \
+        (cp) += (n);                                                           \
+    } while (0)
 
 #define ZERO(n, cp)                                                            \
-    for (int32_t izero = 0; izero < (n); ++izero)                              \
-    {                                                                          \
-        (cp)[izero] = 0;                                                       \
-    }                                                                          \
-    (cp) += (n);
+    do {                                                                       \
+        memset((cp), 0x00, (size_t)(n));                                       \
+        (cp) += (n);                                                           \
+    } while (0)
 
 /*
  * Bit-fill a row according to the white/black
@@ -2480,10 +2478,11 @@ int TIFFInitCCITTFax3(TIFF *tif, int scheme)
 static int Fax4Decode(TIFF *tif, uint8_t *buf, tmsize_t occ, uint16_t s)
 {
     DECLARE_STATE_2D(tif, sp, "Fax4Decode");
-    (void)s;
+    int start;
     /* buf is advanced as rows are decoded, so whether the caller supplied a
      * buffer at all has to be remembered here. */
     const int has_buf = (buf != NULL);
+    (void)s;
     if (occ % sp->b.rowbytes)
     {
         Fax3ClearUnwritten(has_buf, buf, occ);
@@ -2496,7 +2495,7 @@ static int Fax4Decode(TIFF *tif, uint8_t *buf, tmsize_t occ, uint16_t s)
         return (-1);
     }
     CACHE_STATE(tif, sp);
-    int start = sp->line;
+    start = sp->line;
     while (occ > 0)
     {
         a0 = 0;
@@ -2737,10 +2736,10 @@ static int Fax3DecodeRLE(TIFF *tif, uint8_t *buf, tmsize_t occ, uint16_t s)
 {
     DECLARE_STATE(tif, sp, "Fax3DecodeRLE");
     int mode = sp->b.mode;
-    (void)s;
     /* buf is advanced as rows are decoded, so whether the caller supplied a
      * buffer at all has to be remembered here. */
     const int has_buf = (buf != NULL);
+    (void)s;
     if (occ % sp->b.rowbytes)
     {
         Fax3ClearUnwritten(has_buf, buf, occ);

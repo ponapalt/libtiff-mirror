@@ -1146,6 +1146,7 @@ int TIFFFillStrip(TIFF *tif, uint32_t strip)
     if ((tif->tif_flags & TIFF_NOREADRAW) == 0)
     {
         uint64_t bytecount = TIFFGetStrileByteCount(tif, strip);
+        tmsize_t stripsize;
         if (bytecount == 0 || bytecount > (uint64_t)TIFF_INT64_MAX)
         {
             TIFFErrorExtR(tif, module,
@@ -1156,7 +1157,7 @@ int TIFFFillStrip(TIFF *tif, uint32_t strip)
         }
 
         /* To avoid excessive memory allocations: */
-        const tmsize_t stripsize = TIFFStripSize(tif);
+        stripsize = TIFFStripSize(tif);
         if (stripsize > 0)
         {
             if (bytecount > 1024 * 1024 &&
@@ -1257,10 +1258,9 @@ int TIFFFillStrip(TIFF *tif, uint32_t strip)
                 tif->tif_rawdatasize = 0;
             }
             tif->tif_flags &= ~TIFF_MYBUFFER;
-            uint8_t *mapped_rawdata =
-                tif->tif_base + (tmsize_t)TIFFGetStrileOffset(tif, strip);
             tif->tif_rawdatasize = (tmsize_t)bytecount;
-            tif->tif_rawdata = mapped_rawdata;
+            tif->tif_rawdata =
+                tif->tif_base + (tmsize_t)TIFFGetStrileOffset(tif, strip);
             tif->tif_rawdataoff = 0;
             tif->tif_rawdataloaded = (tmsize_t)bytecount;
 
@@ -1755,6 +1755,7 @@ int TIFFFillTile(TIFF *tif, uint32_t tile)
     if ((tif->tif_flags & TIFF_NOREADRAW) == 0)
     {
         uint64_t bytecount = TIFFGetStrileByteCount(tif, tile);
+        tmsize_t tilesize;
         if (bytecount == 0 || bytecount > (uint64_t)TIFF_INT64_MAX)
         {
             TIFFErrorExtR(tif, module,
@@ -1764,7 +1765,7 @@ int TIFFFillTile(TIFF *tif, uint32_t tile)
         }
 
         /* To avoid excessive memory allocations: */
-        const tmsize_t tilesize = TIFFTileSize(tif);
+        tilesize = TIFFTileSize(tif);
         if (tilesize > 0)
         {
             if (bytecount > 1024 * 1024 &&
@@ -1851,10 +1852,9 @@ int TIFFFillTile(TIFF *tif, uint32_t tile)
             }
             tif->tif_flags &= ~TIFF_MYBUFFER;
 
-            uint8_t *mapped_rawdata =
-                tif->tif_base + (tmsize_t)TIFFGetStrileOffset(tif, tile);
             tif->tif_rawdatasize = (tmsize_t)bytecount;
-            tif->tif_rawdata = mapped_rawdata;
+            tif->tif_rawdata =
+                tif->tif_base + (tmsize_t)TIFFGetStrileOffset(tif, tile);
             tif->tif_rawdataoff = 0;
             tif->tif_rawdataloaded = (tmsize_t)bytecount;
             tif->tif_flags |= TIFF_BUFFERMMAP;

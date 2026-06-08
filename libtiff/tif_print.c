@@ -161,13 +161,14 @@ static void _TIFFPrintField(FILE *fd, const TIFFField *fip,
                             uint32_t value_count, void *raw_data)
 {
     uint32_t j;
+    size_t i;
 
     /* Print a user-friendly name for tags of relatively common use, but */
     /* which aren't registered by libtiff itself. */
     const char *field_name = fip->field_name;
     if (TIFFFieldIsAnonymous(fip))
     {
-        for (size_t i = 0; i < NTAGS; ++i)
+        for (i = 0; i < NTAGS; ++i)
         {
             if (fip->field_tag == tagnames[i].tag)
             {
@@ -749,8 +750,9 @@ void TIFFPrintDirectory(TIFF *tif, FILE *fd, long flags)
         fprintf(fd, "  Color Map: ");
         if (flags & TIFFPRINT_COLORMAP)
         {
+            uint32_t l;
             fprintf(fd, "\n");
-            for (uint32_t l = 0; l < td->td_colormap_count; l++)
+            for (l = 0; l < td->td_colormap_count; l++)
             {
                 fprintf(fd,
                         "   %5" PRIu32 ": %5" PRIu16 " %5" PRIu16 " %5" PRIu16
@@ -784,8 +786,9 @@ void TIFFPrintDirectory(TIFF *tif, FILE *fd, long flags)
         fprintf(fd, "  Transfer Function: ");
         if (flags & TIFFPRINT_CURVES)
         {
+            uint32_t l;
             fprintf(fd, "\n");
-            for (uint32_t l = 0; l < td->td_transferfunction_count; l++)
+            for (l = 0; l < td->td_transferfunction_count; l++)
             {
                 uint16_t i;
                 fprintf(fd, "    %2" PRIu32 ": %5" PRIu16, l,

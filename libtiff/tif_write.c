@@ -1069,6 +1069,8 @@ static int TIFFGrowStrips(TIFF *tif, uint32_t delta, const char *module)
     TIFFDirectory *td = &tif->tif_dir;
     uint64_t *new_stripoffset;
     uint64_t *new_stripbytecount;
+    uint64_t new_nstrips;
+    tmsize_t arrays_size;
 
     assert(td->td_planarconfig == PLANARCONFIG_CONTIG);
     /*
@@ -1077,7 +1079,7 @@ static int TIFFGrowStrips(TIFF *tif, uint32_t delta, const char *module)
      * serialised tag, and compute the in-memory size of the arrays with an
      * overflow check so that it cannot wrap on 32-bit platforms.
      */
-    const uint64_t new_nstrips = (uint64_t)td->td_nstrips + delta;
+    new_nstrips = (uint64_t)td->td_nstrips + delta;
     if (new_nstrips >=
         0x80000000U / ((tif->tif_flags & TIFF_BIGTIFF) ? 0x8U : 0x4U))
     {
@@ -1085,7 +1087,7 @@ static int TIFFGrowStrips(TIFF *tif, uint32_t delta, const char *module)
                       "Too large Strip/Tile Offsets/ByteCounts arrays");
         return (0);
     }
-    const tmsize_t arrays_size = _TIFFMultiplySSize(
+    arrays_size = _TIFFMultiplySSize(
         tif, (tmsize_t)new_nstrips, (tmsize_t)sizeof(uint64_t), module);
     if (arrays_size == 0)
     {

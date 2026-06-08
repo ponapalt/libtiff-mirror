@@ -348,7 +348,7 @@ static int TIFFDefaultTransferFunction(TIFF *tif, TIFFDirectory *td)
         return 0;
     }
 
-    n = (tmsize_t)(1ULL << td->td_bitspersample);
+    n = (tmsize_t)((uint64_t)1 << td->td_bitspersample);
     nbytes = (tmsize_t)((uint64_t)n * sizeof(uint16_t));
     tf[0] = (uint16_t *)_TIFFmallocExt(tif, nbytes);
     if (tf[0] == NULL)
@@ -446,7 +446,7 @@ static int TIFFDefaultRefBlackWhite(TIFF *tif, TIFFDirectory *td)
             if (td->td_bitspersample < 64)
             {
                 td->td_refblackwhite[2 * i + 1] =
-                    (float)((1ULL << td->td_bitspersample) - 1ULL);
+                    (float)(int64_t)(((uint64_t)1 << td->td_bitspersample) - 1);
             }
             else
             {
