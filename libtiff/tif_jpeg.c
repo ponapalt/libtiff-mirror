@@ -2886,6 +2886,7 @@ static int JPEGPreDecode(TIFF *tif, uint16_t s)
     int downsampled_output;
 #endif
     int ci;
+    uint32_t max_strip_height;
 
     assert(sp != NULL);
 
@@ -2956,9 +2957,9 @@ static int JPEGPreDecode(TIFF *tif, uint16_t s)
      * units of this plane. The default RowsPerStrip, 2**32-1, means the
      * whole image is one strip, so it bounds nothing; use the image length.
      */
-    uint32_t max_strip_height = td->td_rowsperstrip == UINT32_MAX
-                                    ? td->td_imagelength
-                                    : td->td_rowsperstrip;
+    max_strip_height = td->td_rowsperstrip == UINT32_MAX
+                           ? td->td_imagelength
+                           : td->td_rowsperstrip;
     if (td->td_planarconfig == PLANARCONFIG_SEPARATE && s > 0)
     {
         /* JPEGComputeStrileWidthHeightBytesPerLine() checked the factor. */
@@ -3641,6 +3642,9 @@ static int JPEGDecodeRaw(TIFF *tif, uint8_t *buf, tmsize_t cc, uint16_t s)
     JPEGState *sp = JState(tif);
     tmsize_t nrows;
     TIFFDirectory *td = &tif->tif_dir;
+#if defined(JPEG_LIB_MK1_OR_12BIT)
+    unsigned short *tmpbuf = NULL;
+#endif
     (void)s;
 
     nrows = sp->cinfo.d.image_height;
@@ -3659,10 +3663,6 @@ static int JPEGDecodeRaw(TIFF *tif, uint8_t *buf, tmsize_t cc, uint16_t s)
      * no uninitialised heap is ever returned, mirroring the guard JPEGDecode
      * received in 65759931ab6e (#826). */
     memset(buf, 0, (size_t)cc);
-
-#ifdef JPEG_LIB_MK1_OR_12BIT
-    unsigned short *tmpbuf = NULL;
-#endif
 
     /* data is expected to be read in multiples of a scanline */
     if (nrows != 0)

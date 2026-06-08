@@ -592,10 +592,10 @@ static void Fax3ClearUnwritten(int has_buf, uint8_t *buf, tmsize_t occ)
 static int Fax3Decode1D(TIFF *tif, uint8_t *buf, tmsize_t occ, uint16_t s)
 {
     DECLARE_STATE(tif, sp, "Fax3Decode1D");
-    (void)s;
     /* A custom fill callback may be used without a caller buffer (see
      * TIFFReadEncodedStrip()); buf is then NULL and must not be advanced. */
     const int has_buf = (buf != NULL);
+    (void)s;
     if (occ % sp->b.rowbytes)
     {
         Fax3ClearUnwritten(has_buf, buf, occ);
@@ -691,10 +691,10 @@ static int Fax3Decode2D(TIFF *tif, uint8_t *buf, tmsize_t occ, uint16_t s)
 {
     DECLARE_STATE_2D(tif, sp, "Fax3Decode2D");
     int is1D; /* current line is 1d/2d-encoded */
-    (void)s;
     /* A custom fill callback may be used without a caller buffer (see
      * TIFFReadEncodedStrip()); buf is then NULL and must not be advanced. */
     const int has_buf = (buf != NULL);
+    (void)s;
     if (occ % sp->b.rowbytes)
     {
         Fax3ClearUnwritten(has_buf, buf, occ);
@@ -775,20 +775,14 @@ RUN_OVERFLOW: /* run array overflow, reported by the decoder macros */
 #define FILL(n, cp)                                                            \
     do                                                                         \
     {                                                                          \
-        for (int32_t ifill = 0; ifill < (n); ++ifill)                          \
-        {                                                                      \
-            (cp)[ifill] = 0xff;                                                \
-        }                                                                      \
+        memset((cp), 0xff, (size_t)(n));                                       \
         (cp) += (n);                                                           \
     } while (0)
 
 #define ZERO(n, cp)                                                            \
     do                                                                         \
     {                                                                          \
-        for (int32_t izero = 0; izero < (n); ++izero)                          \
-        {                                                                      \
-            (cp)[izero] = 0;                                                   \
-        }                                                                      \
+        memset((cp), 0x00, (size_t)(n));                                       \
         (cp) += (n);                                                           \
     } while (0)
 
@@ -2647,10 +2641,10 @@ int TIFFInitCCITTFax3(TIFF *tif, int scheme)
 static int Fax4Decode(TIFF *tif, uint8_t *buf, tmsize_t occ, uint16_t s)
 {
     DECLARE_STATE_2D(tif, sp, "Fax4Decode");
-    (void)s;
     /* A custom fill callback may be used without a caller buffer (see
      * TIFFReadEncodedStrip()); buf is then NULL and must not be advanced. */
     const int has_buf = (buf != NULL);
+    (void)s;
     if (occ % sp->b.rowbytes)
     {
         Fax3ClearUnwritten(has_buf, buf, occ);
@@ -2921,10 +2915,10 @@ static int Fax3DecodeRLE(TIFF *tif, uint8_t *buf, tmsize_t occ, uint16_t s)
     DECLARE_STATE(tif, sp, "Fax3DecodeRLE");
     int mode = sp->b.mode;
     int unexpectedBefore; /* bad code word count at the start of the row */
-    (void)s;
     /* A custom fill callback may be used without a caller buffer (see
      * TIFFReadEncodedStrip()); buf is then NULL and must not be advanced. */
     const int has_buf = (buf != NULL);
+    (void)s;
     if (occ % sp->b.rowbytes)
     {
         Fax3ClearUnwritten(has_buf, buf, occ);

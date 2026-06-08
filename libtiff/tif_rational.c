@@ -112,7 +112,9 @@ static int TIFFRationalQuotientToReal(uint64_t n, uint64_t d, int sigbits,
     {
         sig++; /* may reach 2^sigbits, which is still exact */
     }
-    *out = ldexp((double)sig, shift - fracbits + 1);
+    /* sig <= 2^53, so the signed conversion is exact; VC++ 6 cannot convert
+     * uint64_t to double (C2520). */
+    *out = ldexp((double)(int64_t)sig, shift - fracbits + 1);
     return !round && !sticky;
 }
 

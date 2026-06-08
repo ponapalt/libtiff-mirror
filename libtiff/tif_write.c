@@ -194,6 +194,9 @@ int TIFFWriteScanline(TIFF *tif, void *buf, uint32_t row, uint16_t sample)
     int status;
     uint32_t strip;
     uint32_t newlength = 0; /* the extended ImageLength, or zero */
+    int encoderready;
+    uint32_t stripsperimage;
+    int startstrip;
 
     if (!WRITECHECKSTRIPS(tif, module))
     {
@@ -284,7 +287,7 @@ int TIFFWriteScanline(TIFF *tif, void *buf, uint32_t row, uint16_t sample)
      * with TIFFSetField().  Separate planes cannot grow.  Worked out here,
      * and set below with ImageLength once the row is known to be writable.
      */
-    uint32_t stripsperimage = td->td_stripsperimage;
+    stripsperimage = td->td_stripsperimage;
     if (td->td_planarconfig == PLANARCONFIG_CONTIG && strip >= stripsperimage)
     {
         stripsperimage =
@@ -305,7 +308,7 @@ int TIFFWriteScanline(TIFF *tif, void *buf, uint32_t row, uint16_t sample)
      * encoder can take more rows. Uncompressed data has no encoder state,
      * and keeps being appended to what those functions wrote.
      */
-    const int encoderready =
+    encoderready =
         td->td_compression == COMPRESSION_NONE ||
         (tif->tif_flags & (TIFF_CODERSETUP | TIFF_SCANLINESTRIP)) ==
             (TIFF_CODERSETUP | TIFF_SCANLINESTRIP);
@@ -331,7 +334,7 @@ int TIFFWriteScanline(TIFF *tif, void *buf, uint32_t row, uint16_t sample)
      * cannot leave a gap, and most codecs cannot seek.  Within the current
      * strip, move to the row now.
      */
-    const int startstrip = strip != tif->tif_dir.td_curstrip || !encoderready;
+    startstrip = strip != tif->tif_dir.td_curstrip || !encoderready;
     if (startstrip)
     {
         const uint32_t skip = row % td->td_rowsperstrip;
@@ -1282,6 +1285,8 @@ static int TIFFGrowStrips(TIFF *tif, uint32_t delta, const char *module)
     TIFFDirectory *td = &tif->tif_dir;
     uint64_t *new_stripoffset;
     uint64_t *new_stripbytecount;
+    uint64_t new_nstrips;
+    tmsize_t arrays_size;
 
     assert(td->td_planarconfig == PLANARCONFIG_CONTIG);
     /*
@@ -1290,7 +1295,7 @@ static int TIFFGrowStrips(TIFF *tif, uint32_t delta, const char *module)
      * serialised tag, and compute the in-memory size of the arrays with an
      * overflow check so that it cannot wrap on 32-bit platforms.
      */
-    const uint64_t new_nstrips = (uint64_t)td->td_nstrips + delta;
+    new_nstrips = (uint64_t)td->td_nstrips + delta;
     if (new_nstrips >=
         0x80000000U / ((tif->tif_flags & TIFF_BIGTIFF) ? 0x8U : 0x4U))
     {
@@ -1298,7 +1303,7 @@ static int TIFFGrowStrips(TIFF *tif, uint32_t delta, const char *module)
                       "Too large Strip/Tile Offsets/ByteCounts arrays");
         return (0);
     }
-    const tmsize_t arrays_size = _TIFFMultiplySSize(
+    arrays_size = _TIFFMultiplySSize(
         tif, (tmsize_t)new_nstrips, (tmsize_t)sizeof(uint64_t), module);
     if (arrays_size == 0)
     {

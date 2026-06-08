@@ -691,11 +691,12 @@ static int isSupportedCustomType(TIFFDataType type)
  */
 static void ReleaseCompressionScheme(TIFF *tif)
 {
+    int bit;
     (*tif->tif_cleanup)(tif);
     tif->tif_flags &= ~TIFF_CODERSETUP;
     tif->tif_dir.td_curstrip = NOSTRIP;
     tif->tif_dir.td_curtile = NOTILE;
-    for (int bit = FIELD_CODEC; bit <= FIELD_LAST; bit++)
+    for (bit = FIELD_CODEC; bit <= FIELD_LAST; bit++)
     {
         TIFFClrFieldBit(tif, bit);
     }
@@ -784,6 +785,8 @@ typedef struct
  */
 static void SaveCodecSlot(const TIFF *tif, CodecSlot *slot)
 {
+    int i;
+    int bit;
     slot->data = tif->tif_data;
     slot->decodestatus = tif->tif_decodestatus;
     slot->encodestatus = tif->tif_encodestatus;
@@ -810,11 +813,11 @@ static void SaveCodecSlot(const TIFF *tif, CodecSlot *slot)
     slot->basetagmethods = tif->tif_basetagmethods;
     slot->codectagmethods = tif->tif_codectagmethods;
     slot->flags = tif->tif_flags & CODEC_FLAGS;
-    for (int i = 0; i < FIELDSET_ITEMS; i++)
+    for (i = 0; i < FIELDSET_ITEMS; i++)
     {
         slot->fieldsset[i] = 0;
     }
-    for (int bit = FIELD_CODEC; bit <= FIELD_LAST; bit++)
+    for (bit = FIELD_CODEC; bit <= FIELD_LAST; bit++)
     {
         if (TIFFFieldSet(tif, bit))
         {
@@ -835,6 +838,7 @@ static void SaveCodecSlot(const TIFF *tif, CodecSlot *slot)
  */
 static void LoadCodecSlot(TIFF *tif, const CodecSlot *slot)
 {
+    int bit;
     tif->tif_data = slot->data;
     tif->tif_decodestatus = slot->decodestatus;
     tif->tif_encodestatus = slot->encodestatus;
@@ -861,7 +865,7 @@ static void LoadCodecSlot(TIFF *tif, const CodecSlot *slot)
     tif->tif_basetagmethods = slot->basetagmethods;
     tif->tif_codectagmethods = slot->codectagmethods;
     tif->tif_flags = (tif->tif_flags & ~CODEC_FLAGS) | slot->flags;
-    for (int bit = FIELD_CODEC; bit <= FIELD_LAST; bit++)
+    for (bit = FIELD_CODEC; bit <= FIELD_LAST; bit++)
     {
         if (slot->fieldsset[bit / 32] & BITn(bit))
         {
@@ -905,6 +909,7 @@ static void LoadCodecSlot(TIFF *tif, const CodecSlot *slot)
  */
 static int ChangeCompressionScheme(TIFF *tif, uint16_t scheme)
 {
+    int bit;
     const int release = TIFFFieldSet(tif, FIELD_COMPRESSION) != 0;
     const uint32_t dirty = tif->tif_flags & TIFF_DIRTYDIRECT;
     /* The raw data buffer and file mapping, which an init can also change,
@@ -945,7 +950,7 @@ static int ChangeCompressionScheme(TIFF *tif, uint16_t scheme)
         }
     }
     tif->tif_flags &= ~CODEC_FLAGS;
-    for (int bit = FIELD_CODEC; bit <= FIELD_LAST; bit++)
+    for (bit = FIELD_CODEC; bit <= FIELD_LAST; bit++)
     {
         TIFFClrFieldBit(tif, bit);
     }
@@ -1527,9 +1532,9 @@ static int _TIFFVSetField(TIFF *tif, uint32_t tag, va_list ap)
         }
         case TIFFTAG_INKNAMES:
         {
+            uint16_t ninksinstring;
             v = (uint16_t)va_arg(ap, uint16_vap);
             s = va_arg(ap, char *);
-            uint16_t ninksinstring;
             ninksinstring = countInkNamesString(tif, v, s);
             status = ninksinstring > 0;
             if (ninksinstring > 0)
@@ -1768,8 +1773,9 @@ static int _TIFFVSetField(TIFF *tif, uint32_t tag, va_list ap)
                 }
                 else
                 {
+                    size_t len;
                     mb = (const char *)va_arg(ap, const char *);
-                    size_t len = strlen(mb) + 1;
+                    len = strlen(mb) + 1;
                     if (len >= 0x80000000U)
                     {
                         status = 0;
@@ -1879,7 +1885,8 @@ static int _TIFFVSetField(TIFF *tif, uint32_t tag, va_list ap)
                             (tv->info->field_type == TIFF_IFD && tv_size == 8))
                         {
                             uint64_t *pui64 = (uint64_t *)tv->value;
-                            for (int i = 0; i < tv->count; i++)
+                            int i;
+                            for (i = 0; i < tv->count; i++)
                             {
                                 if (pui64[i] > 0xffffffffu)
                                 {
@@ -1903,7 +1910,8 @@ static int _TIFFVSetField(TIFF *tif, uint32_t tag, va_list ap)
                         else if (tv->info->field_type == TIFF_SLONG8)
                         {
                             int64_t *pi64 = (int64_t *)tv->value;
-                            for (int i = 0; i < tv->count; i++)
+                            int i;
+                            for (i = 0; i < tv->count; i++)
                             {
                                 if (pi64[i] > 2147483647 ||
                                     pi64[i] < (-2147483647 - 1))
@@ -2272,7 +2280,8 @@ int TIFFUnsetField(TIFF *tif, uint32_t tag)
     }
     else
     {
-        for (int i = 0; i < td->td_customValueCount; i++)
+        int i;
+        for (i = 0; i < td->td_customValueCount; i++)
         {
             TIFFTagValue *tv = td->td_customValues + i;
             if (tv->info->field_tag == tag)
@@ -3394,6 +3403,8 @@ int TIFFSetDirectory(TIFF *tif, tdir_t dirn)
     uint64_t nextdiroff;
     tdir_t nextdirnum = 0;
     tdir_t n;
+    tdir_t curdir;
+    int retval;
 
     if (tif->tif_setdirectory_force_absolute)
     {
@@ -3483,9 +3494,9 @@ int TIFFSetDirectory(TIFF *tif, tdir_t dirn)
         tif->tif_curdir--;
     }
 
-    tdir_t curdir = tif->tif_curdir;
+    curdir = tif->tif_curdir;
 
-    int retval = TIFFReadDirectory(tif);
+    retval = TIFFReadDirectory(tif);
 
     if (!retval && tif->tif_curdir == curdir)
     {

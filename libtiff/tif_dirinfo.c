@@ -754,7 +754,8 @@ static int isNumericC0(TIFFSetGetFieldType sg)
         TIFF_SETGET_C0_SINT16, TIFF_SETGET_C0_UINT32, TIFF_SETGET_C0_SINT32,
         TIFF_SETGET_C0_UINT64, TIFF_SETGET_C0_SINT64, TIFF_SETGET_C0_FLOAT,
         TIFF_SETGET_C0_DOUBLE, TIFF_SETGET_C0_IFD8};
-    for (size_t k = 0; k < TIFFArrayCount(c0); k++)
+    size_t k;
+    for (k = 0; k < TIFFArrayCount(c0); k++)
     {
         if (sg == c0[k])
         {
@@ -967,6 +968,7 @@ int _TIFFMergeFields(TIFF *tif, const TIFFField info[], uint32_t n)
     unsigned char *install;
     uint32_t i;
     int ok = 1;
+    const TIFFField **tif_newfields = NULL;
 
     tif->tif_foundfield = NULL;
     if (n == 0)
@@ -997,8 +999,6 @@ int _TIFFMergeFields(TIFF *tif, const TIFFField info[], uint32_t n)
             ok = 0;
         }
     }
-
-    const TIFFField **tif_newfields = NULL;
 
     if (ok)
     {
@@ -1370,6 +1370,7 @@ TIFFField *_TIFFCreateAnonField(TIFF *tif, uint32_t tag,
                                 TIFFDataType field_type)
 {
     TIFFField *fld;
+    char *field_name_buf;
     (void)tif;
 
     fld = (TIFFField *)_TIFFmallocExt(tif, sizeof(TIFFField));
@@ -1435,7 +1436,7 @@ TIFFField *_TIFFCreateAnonField(TIFF *tif, uint32_t tag,
     fld->field_bit = FIELD_CUSTOM;
     fld->field_oktochange = TRUE;
     fld->field_passcount = TRUE;
-    char *field_name_buf = (char *)_TIFFmallocExt(tif, 32);
+    field_name_buf = (char *)_TIFFmallocExt(tif, 32);
     if (field_name_buf == NULL)
     {
         _TIFFfreeExt(tif, fld);
