@@ -429,6 +429,7 @@ static int TIFFRewriteDirectorySec(TIFF *tif, int isimage, int imagedone,
                                    uint64_t *pdiroff)
 {
     static const char module[] = "TIFFRewriteDirectory";
+    uint64_t torewritediroff;
 
     /* Refuse before the directory in the file is unlinked below. */
     if (isimage && !_TIFFCheckDirectoryRetry(tif, module))
@@ -451,7 +452,7 @@ static int TIFFRewriteDirectorySec(TIFF *tif, int isimage, int imagedone,
      * TIFFLocateDirectoryLink() will cause it to be added after this
      * directories current pre-link.
      */
-    uint64_t torewritediroff = tif->tif_diroff;
+    torewritediroff = tif->tif_diroff;
 
     if (!(tif->tif_flags & TIFF_BIGTIFF))
     {
@@ -2255,7 +2256,13 @@ static double TIFFClampDoubleToUInt64Range(double val)
     {
         return 0;
     }
-    return (double)(uint64_t)val;
+    if (val >= 9223372036854775808.0)
+    {
+        /* Doubles of 2^53 and above are integral already. VC++6 cannot convert
+         * uint64_t to double. */
+        return val;
+    }
+    return (double)(int64_t)val;
 }
 
 /**
@@ -3729,6 +3736,7 @@ static int TIFFWriteDirectoryTagTransferfunction(TIFF *tif, uint32_t *ndir,
     uint16_t n;
     uint16_t *o;
     int p;
+    int i;
     /* TIFFTAG_TRANSFERFUNCTION is (1 or 3) arrays of
      * td_transferfunction_count uint16_t values, that count being the
      * length they were allocated with.
@@ -3752,7 +3760,7 @@ static int TIFFWriteDirectoryTagTransferfunction(TIFF *tif, uint32_t *ndir,
     /* clang-format on */
 
     /* Check for proper number of transferfunctions */
-    for (int i = 0; i < n; i++)
+    for (i = 0; i < n; i++)
     {
         if (tif->tif_dir.td_transferfunction[i] == NULL)
         {
@@ -4870,7 +4878,7 @@ static void ToRationalEuclideanGCD(double value, int blnUseSignedRange,
     {
         nMax = ((9223372036854775807 - 1) / 2); /* for ULLONG range */
     }
-    fMax = (double)nMax;
+    fMax = (double)(int64_t)nMax;
 
     /*-- For the Euclidean GCD define the denominator range, so that it stays
      * within size of unsigned long variables. maxDenom should be LONG_MAX for
@@ -5054,8 +5062,10 @@ static void DoubleToRational(TIFF *tif, double value, uint32_t *num,
     }
 
     /* Check, which one has higher accuracy and take that. */
-    dblDiff = fabs(value - ((double)ullNum / (double)ullDenom));
-    dblDiff2 = fabs(value - ((double)ullNum2 / (double)ullDenom2));
+    dblDiff =
+        fabs(value - ((double)(int64_t)ullNum / (double)(int64_t)ullDenom));
+    dblDiff2 =
+        fabs(value - ((double)(int64_t)ullNum2 / (double)(int64_t)ullDenom2));
     if (dblDiff < dblDiff2)
     {
         *num = (uint32_t)ullNum;
@@ -5173,8 +5183,10 @@ static void DoubleToSrational(TIFF *tif, double value, int32_t *num,
     }
 
     /* Check, which one has higher accuracy and take that. */
-    dblDiff = fabs(value - ((double)ullNum / (double)ullDenom));
-    dblDiff2 = fabs(value - ((double)ullNum2 / (double)ullDenom2));
+    dblDiff =
+        fabs(value - ((double)(int64_t)ullNum / (double)(int64_t)ullDenom));
+    dblDiff2 =
+        fabs(value - ((double)(int64_t)ullNum2 / (double)(int64_t)ullDenom2));
     if (dblDiff < dblDiff2)
     {
         *num = (int32_t)(neg * (long)ullNum);

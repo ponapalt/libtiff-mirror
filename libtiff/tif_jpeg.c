@@ -2993,6 +2993,8 @@ static uint64_t JPEGMultiScanMemory(const JPEGState *sp,
 #endif
     const uint64_t sample_size = sp->cinfo.d.data_precision > 8 ? 2 : 1;
     uint64_t total = 0;
+    uint64_t full_row_size;
+    int ci;
 
     *largest_alloc = 0;
     if (sp->cinfo.d.max_h_samp_factor <= 0 ||
@@ -3000,40 +3002,50 @@ static uint64_t JPEGMultiScanMemory(const JPEGState *sp,
     {
         return 0;
     }
-    const uint64_t full_row_size =
+    full_row_size =
         TIFFroundup_64(TIFFroundup_64((uint64_t)sp->cinfo.d.output_width,
                                       (uint64_t)sp->cinfo.d.max_h_samp_factor) *
                            sample_size,
                        JPEG_SAMPLE_ROW_ALIGNMENT);
 
-    for (int ci = 0; ci < sp->cinfo.d.num_components; ci++)
+    for (ci = 0; ci < sp->cinfo.d.num_components; ci++)
     {
         const jpeg_component_info *compptr = &(sp->cinfo.d.comp_info[ci]);
+        uint64_t block_width;
+        uint64_t block_height;
+        uint64_t v_samp;
+        uint64_t units;
+        uint64_t rows;
+        uint64_t sample_row_size;
+        uint64_t row_size;
+        uint64_t alloc;
+        uint64_t group_rows;
+        uint64_t groups;
 
         if (compptr->h_samp_factor <= 0 || compptr->v_samp_factor <= 0)
         {
             continue;
         }
 #if JPEG_LIB_VERSION >= 70
-        const uint64_t block_width = (uint64_t)compptr->DCT_h_scaled_size;
-        const uint64_t block_height = (uint64_t)compptr->DCT_v_scaled_size;
+        block_width = (uint64_t)compptr->DCT_h_scaled_size;
+        block_height = (uint64_t)compptr->DCT_v_scaled_size;
 #else
-        const uint64_t block_width = (uint64_t)compptr->DCT_scaled_size;
-        const uint64_t block_height = block_width;
+        block_width = (uint64_t)compptr->DCT_scaled_size;
+        block_height = block_width;
 #endif
-        const uint64_t v_samp = (uint64_t)compptr->v_samp_factor;
-        const uint64_t units =
+        v_samp = (uint64_t)compptr->v_samp_factor;
+        units =
             TIFFroundup_64((uint64_t)compptr->width_in_blocks,
                            (uint64_t)compptr->h_samp_factor);
-        const uint64_t rows =
+        rows =
             TIFFroundup_64((uint64_t)compptr->height_in_blocks, v_samp);
-        const uint64_t sample_row_size = TIFFroundup_64(
+        sample_row_size = TIFFroundup_64(
             units * block_width * sample_size, JPEG_SAMPLE_ROW_ALIGNMENT);
-        const uint64_t row_size =
+        row_size =
             lossless ? sample_row_size : units * sizeof(JBLOCK);
 
         /* The whole-image array */
-        const uint64_t alloc =
+        alloc =
             TIFFmin(rows * row_size + JPEG_ALLOC_OVERHEAD, max_chunk);
         if (alloc > *largest_alloc)
         {
@@ -3043,9 +3055,9 @@ static uint64_t JPEGMultiScanMemory(const JPEGState *sp,
 
         /* The rows that a row of MCUs is decoded to: one group of rows for
          * each row of the smallest block */
-        const uint64_t group_rows =
+        group_rows =
             TIFFhowmany_64(v_samp * block_height, min_block_height);
-        const uint64_t groups =
+        groups =
             (uint64_t)min_block_height + (lossless || raw ? 0 : 2);
         total +=
             JPEGArrayMemory(sample_row_size, group_rows * groups, max_chunk);
@@ -3116,6 +3128,7 @@ static int JPEGPreDecode(TIFF *tif, uint16_t s)
     int downsampled_output;
 #endif
     int ci;
+    uint32_t max_strip_height;
 
     assert(sp != NULL);
 
@@ -3186,9 +3199,9 @@ static int JPEGPreDecode(TIFF *tif, uint16_t s)
      * units of this plane. The default RowsPerStrip, 2**32-1, means the
      * whole image is one strip, so it bounds nothing; use the image length.
      */
-    uint32_t max_strip_height = td->td_rowsperstrip == UINT32_MAX
-                                    ? td->td_imagelength
-                                    : td->td_rowsperstrip;
+    max_strip_height = td->td_rowsperstrip == UINT32_MAX
+                           ? td->td_imagelength
+                           : td->td_rowsperstrip;
     if (td->td_planarconfig == PLANARCONFIG_SEPARATE && s > 0)
     {
         /* JPEGComputeStrileWidthHeightBytesPerLine() checked the factor. */
@@ -3925,6 +3938,9 @@ static int JPEGDecodeRaw(TIFF *tif, uint8_t *buf, tmsize_t cc, uint16_t s)
     JPEGState *sp = JState(tif);
     tmsize_t nrows;
     TIFFDirectory *td = &tif->tif_dir;
+#if defined(JPEG_LIB_MK1_OR_12BIT)
+    unsigned short *tmpbuf = NULL;
+#endif
     (void)s;
 
     nrows = sp->cinfo.d.image_height;
@@ -3944,10 +3960,6 @@ static int JPEGDecodeRaw(TIFF *tif, uint8_t *buf, tmsize_t cc, uint16_t s)
      * no uninitialised heap is ever returned, mirroring the guard JPEGDecode
      * received in 65759931ab6e (#826). */
     memset(buf, 0, (size_t)cc);
-
-#ifdef JPEG_LIB_MK1_OR_12BIT
-    unsigned short *tmpbuf = NULL;
-#endif
 
     /* data is expected to be read in multiples of a scanline */
     if (nrows != 0)

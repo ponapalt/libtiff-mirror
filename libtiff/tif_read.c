@@ -791,6 +791,7 @@ tmsize_t TIFFReadEncodedStrip(TIFF *tif, uint32_t strip, void *buf,
     TIFFDirectory *td = &tif->tif_dir;
     tmsize_t stripsize;
     uint16_t plane;
+    int decoded;
 
     if ((size < 0) && (size != (tmsize_t)(-1)))
     {
@@ -853,8 +854,7 @@ tmsize_t TIFFReadEncodedStrip(TIFF *tif, uint32_t strip, void *buf,
         }
         return ((tmsize_t)(-1));
     }
-    const int decoded =
-        (*tif->tif_decodestrip)(tif, (uint8_t *)buf, stripsize, plane);
+    decoded = (*tif->tif_decodestrip)(tif, (uint8_t *)buf, stripsize, plane);
     /*
      * The decode used up the strip's raw data but left td_row at the strip's
      * first row, so a scanline read of the strip must start it again (#1166).
@@ -894,6 +894,7 @@ tmsize_t _TIFFReadEncodedStripAndAllocBuffer(TIFF *tif, uint32_t strip,
     static const char module[] = "_TIFFReadEncodedStripAndAllocBuffer";
     tmsize_t this_stripsize;
     uint16_t plane;
+    int decoded;
 
     if (*buf != NULL)
     {
@@ -945,7 +946,7 @@ tmsize_t _TIFFReadEncodedStripAndAllocBuffer(TIFF *tif, uint32_t strip,
         return ((tmsize_t)(-1));
     }
 
-    const int decoded =
+    decoded =
         (*tif->tif_decodestrip)(tif, (uint8_t *)*buf, this_stripsize, plane);
     /*
      * The decode used up the strip's raw data but left td_row at the strip's
@@ -1215,6 +1216,7 @@ int TIFFFillStrip(TIFF *tif, uint32_t strip)
     if ((tif->tif_flags & TIFF_NOREADRAW) == 0)
     {
         uint64_t bytecount = TIFFGetStrileByteCount(tif, strip);
+        tmsize_t stripsize;
         if (bytecount == 0 || bytecount > (uint64_t)TIFF_INT64_MAX)
         {
             TIFFErrorExtR(tif, module,
@@ -1225,7 +1227,7 @@ int TIFFFillStrip(TIFF *tif, uint32_t strip)
         }
 
         /* To avoid excessive memory allocations: */
-        const tmsize_t stripsize = TIFFStripSize(tif);
+        stripsize = TIFFStripSize(tif);
         if (stripsize > 0)
         {
             if (bytecount > 1024 * 1024 &&
@@ -1324,10 +1326,9 @@ int TIFFFillStrip(TIFF *tif, uint32_t strip)
                 tif->tif_rawdatasize = 0;
             }
             tif->tif_flags &= ~TIFF_MYBUFFER;
-            uint8_t *mapped_rawdata =
-                tif->tif_base + (tmsize_t)TIFFGetStrileOffset(tif, strip);
             tif->tif_rawdatasize = (tmsize_t)bytecount;
-            tif->tif_rawdata = mapped_rawdata;
+            tif->tif_rawdata =
+                tif->tif_base + (tmsize_t)TIFFGetStrileOffset(tif, strip);
             tif->tif_rawdataoff = 0;
             tif->tif_rawdataloaded = (tmsize_t)bytecount;
 
@@ -1841,6 +1842,7 @@ int TIFFFillTile(TIFF *tif, uint32_t tile)
     if ((tif->tif_flags & TIFF_NOREADRAW) == 0)
     {
         uint64_t bytecount = TIFFGetStrileByteCount(tif, tile);
+        tmsize_t tilesize;
         if (bytecount == 0 || bytecount > (uint64_t)TIFF_INT64_MAX)
         {
             TIFFErrorExtR(tif, module,
@@ -1850,7 +1852,7 @@ int TIFFFillTile(TIFF *tif, uint32_t tile)
         }
 
         /* To avoid excessive memory allocations: */
-        const tmsize_t tilesize = TIFFTileSize(tif);
+        tilesize = TIFFTileSize(tif);
         if (tilesize > 0)
         {
             if (bytecount > 1024 * 1024 &&
@@ -1948,10 +1950,9 @@ int TIFFFillTile(TIFF *tif, uint32_t tile)
             }
             tif->tif_flags &= ~TIFF_MYBUFFER;
 
-            uint8_t *mapped_rawdata =
-                tif->tif_base + (tmsize_t)TIFFGetStrileOffset(tif, tile);
             tif->tif_rawdatasize = (tmsize_t)bytecount;
-            tif->tif_rawdata = mapped_rawdata;
+            tif->tif_rawdata =
+                tif->tif_base + (tmsize_t)TIFFGetStrileOffset(tif, tile);
             tif->tif_rawdataoff = 0;
             tif->tif_rawdataloaded = (tmsize_t)bytecount;
             tif->tif_flags |= TIFF_BUFFERMMAP;
@@ -2451,6 +2452,8 @@ static int TIFFStripRowCountsMatch(const TIFFDirectory *td)
     const uint32_t rowsperstrip = td->td_rowsperstrip < td->td_imagelength
                                       ? td->td_rowsperstrip
                                       : td->td_imagelength;
+    uint64_t above;
+    uint64_t left;
 
     if (recorded->count == 0)
     {
@@ -2461,12 +2464,12 @@ static int TIFFStripRowCountsMatch(const TIFFDirectory *td)
         return 0;
     }
     /* Rows above the last strip; 64-bit, as the product can exceed 32 bits. */
-    const uint64_t above = (uint64_t)(recorded->count - 1) * rowsperstrip;
+    above = (uint64_t)(recorded->count - 1) * rowsperstrip;
     if (above >= td->td_imagelength)
     {
         return 0;
     }
-    const uint64_t left = td->td_imagelength - above;
+    left = td->td_imagelength - above;
     return recorded->uniform &&
            (recorded->count == 1 || recorded->rows == rowsperstrip) &&
            recorded->lastrows == left && left <= rowsperstrip;

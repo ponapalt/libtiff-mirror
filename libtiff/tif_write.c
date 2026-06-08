@@ -238,13 +238,14 @@ static int TIFFCheckYCbCrScanlineWrite(TIFF *tif, uint32_t strip, uint32_t row,
 {
     const TIFFDirectory *td = &tif->tif_dir;
     uint16_t vs = 1;
+    uint64_t unitrow;
 
     if (!_TIFFIsPackedYCbCrScanline(tif, &vs))
     {
         return 1;
     }
     /* One row of data units, which covers vs image rows. */
-    const uint64_t unitrow = TIFFVStripSize64(tif, vs);
+    unitrow = TIFFVStripSize64(tif, vs);
     if (unitrow == 0 || unitrow % vs != 0)
     {
         TIFFErrorExtR(
@@ -309,6 +310,9 @@ static int TIFFPutScanline(TIFF *tif, void *buf, uint32_t row, uint16_t sample)
     int status;
     uint32_t strip;
     uint32_t newlength = 0; /* the extended ImageLength, or zero */
+    int encoderready;
+    uint32_t stripsperimage;
+    int startstrip;
 
     if (!WRITECHECKSTRIPS(tif, module))
     {
@@ -419,7 +423,7 @@ static int TIFFPutScanline(TIFF *tif, void *buf, uint32_t row, uint16_t sample)
      * with TIFFSetField().  Separate planes cannot grow.  Worked out here,
      * and set below with ImageLength once the row is known to be writable.
      */
-    uint32_t stripsperimage = td->td_stripsperimage;
+    stripsperimage = td->td_stripsperimage;
     if (td->td_planarconfig == PLANARCONFIG_CONTIG && strip >= stripsperimage)
     {
         stripsperimage =
@@ -440,7 +444,7 @@ static int TIFFPutScanline(TIFF *tif, void *buf, uint32_t row, uint16_t sample)
      * encoder can take more rows. Uncompressed data has no encoder state,
      * and keeps being appended to what those functions wrote.
      */
-    const int encoderready =
+    encoderready =
         td->td_compression == COMPRESSION_NONE ||
         (tif->tif_flags & (TIFF_CODERSETUP | TIFF_SCANLINESTRIP)) ==
             (TIFF_CODERSETUP | TIFF_SCANLINESTRIP);
@@ -472,7 +476,7 @@ static int TIFFPutScanline(TIFF *tif, void *buf, uint32_t row, uint16_t sample)
      * cannot leave a gap, and most codecs cannot seek.  Within the current
      * strip, move to the row now.
      */
-    const int startstrip = strip != tif->tif_dir.td_curstrip || !encoderready;
+    startstrip = strip != tif->tif_dir.td_curstrip || !encoderready;
     if (startstrip)
     {
         const uint32_t skip = row % td->td_rowsperstrip;
@@ -733,6 +737,7 @@ static int TIFFFindStripRow(TIFF *tif, uint32_t strip, uint32_t *row,
     const TIFFDirectory *td = &tif->tif_dir;
     const int separate = td->td_planarconfig == PLANARCONFIG_SEPARATE;
     uint32_t perimage = td->td_stripsperimage;
+    uint64_t first;
 
     /* Watch out for a growing image, as in TIFFWriteScanline(). */
     if (!separate && strip >= perimage)
@@ -746,7 +751,7 @@ static int TIFFFindStripRow(TIFF *tif, uint32_t strip, uint32_t *row,
     }
     /* Only separate planes start again at row 0.  A contiguous strip past
      * the strips per image is past the end of the image. */
-    const uint64_t first =
+    first =
         (uint64_t)(separate ? strip % perimage : strip) * td->td_rowsperstrip;
     if (first != 0 && first >= td->td_imagelength)
     {
@@ -1321,7 +1326,8 @@ static uint32_t TIFFChecksum(const uint8_t *data, uint32_t count)
 {
     /* A 64-bit product of two values below 2^32 cannot wrap. */
     uint64_t sum = 2166136261U;
-    for (uint32_t i = 0; i < count; i++)
+    uint32_t i;
+    for (i = 0; i < count; i++)
     {
         sum = ((sum ^ data[i]) * 16777619U) & 0xFFFFFFFFU;
     }
@@ -1343,6 +1349,8 @@ static uint32_t TIFFChecksum(const uint8_t *data, uint32_t count)
 static void TIFFGetStrileLayout(TIFF *tif, TIFFStrileLayout *layout)
 {
     const TIFFDirectory *td = &tif->tif_dir;
+    int option = 0;
+    int sgilog;
     layout->imagewidth = td->td_imagewidth;
     layout->imagedepth = td->td_imagedepth;
     layout->imagelength = td->td_imagelength;
@@ -1367,7 +1375,6 @@ static void TIFFGetStrileLayout(TIFF *tif, TIFFStrileLayout *layout)
     (void)TIFFGetField(tif, TIFFTAG_PREDICTOR, &layout->predictor);
     layout->codecoptions = 0;
     layout->faxmode = 0;
-    int option = 0;
     switch (td->td_compression)
     {
         case COMPRESSION_CCITTFAX3:
@@ -1426,8 +1433,8 @@ static void TIFFGetStrileLayout(TIFF *tif, TIFFStrileLayout *layout)
                       : TIFFhowmany_32_maxuint_compat(td->td_imagelength, rows);
     }
 
-    const int sgilog = td->td_compression == COMPRESSION_SGILOG ||
-                       td->td_compression == COMPRESSION_SGILOG24;
+    sgilog = td->td_compression == COMPRESSION_SGILOG ||
+             td->td_compression == COMPRESSION_SGILOG24;
     if (sgilog || td->td_compression == COMPRESSION_PIXARLOG)
     {
         layout->bitspersample = 0;
@@ -1611,11 +1618,12 @@ static uint32_t TIFFRowsInStrip(uint32_t strip, uint32_t rowsperstrip,
                                 uint32_t length)
 {
     const uint64_t first = (uint64_t)strip * rowsperstrip;
+    uint32_t left;
     if (first >= length)
     {
         return (0);
     }
-    const uint32_t left = length - (uint32_t)first;
+    left = length - (uint32_t)first;
     return (left < rowsperstrip ? left : rowsperstrip);
 }
 
@@ -1639,24 +1647,27 @@ static int TIFFCheckStripRows(TIFF *tif, const TIFFStrileLayout *written,
 {
     const TIFFDirectory *td = &tif->tif_dir;
     const uint32_t length = td->td_imagelength;
+    int fewer;
+    uint32_t strip;
     if (isTiled(tif) || length == written->imagelength)
     {
         return (1);
     }
-    const int fewer = TIFFCanDecodeFewerRows(td);
-    for (uint32_t strip = 0; strip < td->td_nstrips; strip++)
+    fewer = TIFFCanDecodeFewerRows(td);
+    for (strip = 0; strip < td->td_nstrips; strip++)
     {
+        uint32_t inplane;
+        uint32_t had;
+        uint32_t needs;
         if (td->td_stripbytecount_p[strip] == 0)
         {
             continue;
         }
-        const uint32_t inplane = written->stripsperplane != 0
-                                     ? strip % written->stripsperplane
-                                     : strip;
-        const uint32_t had =
+        inplane = written->stripsperplane != 0 ? strip % written->stripsperplane
+                                               : strip;
+        had =
             TIFFRowsInStrip(inplane, td->td_rowsperstrip, written->imagelength);
-        const uint32_t needs =
-            TIFFRowsInStrip(inplane, td->td_rowsperstrip, length);
+        needs = TIFFRowsInStrip(inplane, td->td_rowsperstrip, length);
         if (had == 0 || needs == 0 || needs == had || (needs < had && fewer))
         {
             continue;
@@ -1690,11 +1701,13 @@ static int TIFFCheckStripRows(TIFF *tif, const TIFFStrileLayout *written,
 int _TIFFCheckDirectoryRetry(TIFF *tif, const char *module)
 {
     const TIFFDirectory *td = &tif->tif_dir;
+    uint32_t strip = 0;
+    TIFFStrileLayout written;
+    TIFFStrileLayout layout;
     if (!td->td_dirwritefailed || td->td_stripbytecount_p == NULL)
     {
         return (1);
     }
-    uint32_t strip = 0;
     while (strip < td->td_nstrips && td->td_stripbytecount_p[strip] == 0)
     {
         strip++;
@@ -1703,8 +1716,7 @@ int _TIFFCheckDirectoryRetry(TIFF *tif, const char *module)
     {
         return (1); /* no data that the tags could misdescribe */
     }
-    TIFFStrileLayout written = td->td_writelayout;
-    TIFFStrileLayout layout;
+    written = td->td_writelayout;
     TIFFGetStrileLayout(tif, &layout);
     TIFFReduceLayoutToDecoding(&written);
     TIFFReduceLayoutToDecoding(&layout);
@@ -1779,13 +1791,13 @@ static void TIFFForgetCurrentStrile(TIFF *tif)
 static void TIFFSetAsideStriles(TIFF *tif, TIFFSavedStriles *saved)
 {
     TIFFDirectory *td = &tif->tif_dir;
+    TIFFStrileLayout layout;
     _TIFFmemset(saved, 0, (tmsize_t)sizeof(*saved));
     if (!td->td_dirwritefailed || (tif->tif_flags & TIFF_BEENWRITING))
     {
         return;
     }
     _TIFFFillStriles(tif);
-    TIFFStrileLayout layout;
     TIFFGetStrileLayout(tif, &layout);
     if (TIFFSameStrileLayout(&layout, &td->td_writelayout))
     {
@@ -1953,8 +1965,9 @@ static int TIFFPrepareWrite(TIFF *tif, int tiles, const char *module)
 int TIFFWriteCheck(TIFF *tif, int tiles, const char *module)
 {
     TIFFSavedStriles saved;
+    int ok;
     TIFFSetAsideStriles(tif, &saved);
-    const int ok = TIFFPrepareWrite(tif, tiles, module);
+    ok = TIFFPrepareWrite(tif, tiles, module);
     /* No data is written, so with the same layout the recovery goes on. */
     if (saved.active)
     {
@@ -1970,8 +1983,9 @@ int TIFFWriteCheck(TIFF *tif, int tiles, const char *module)
 int TIFFWriteScanline(TIFF *tif, void *buf, uint32_t row, uint16_t sample)
 {
     TIFFSavedStriles saved;
+    int status;
     TIFFSetAsideStriles(tif, &saved);
-    const int status = TIFFPutScanline(tif, buf, row, sample);
+    status = TIFFPutScanline(tif, buf, row, sample);
     TIFFSettleStriles(tif, &saved, status > 0);
     return (status);
 }
@@ -1986,8 +2000,9 @@ tmsize_t TIFFWriteEncodedStrip(TIFF *tif, uint32_t strip, void *data,
                                tmsize_t cc)
 {
     TIFFSavedStriles saved;
+    tmsize_t size;
     TIFFSetAsideStriles(tif, &saved);
-    const tmsize_t size = TIFFPutEncodedStrip(tif, strip, data, cc);
+    size = TIFFPutEncodedStrip(tif, strip, data, cc);
     TIFFSettleStriles(tif, &saved, size > 0);
     return (size);
 }
@@ -2000,8 +2015,9 @@ tmsize_t TIFFWriteEncodedStrip(TIFF *tif, uint32_t strip, void *data,
 tmsize_t TIFFWriteRawStrip(TIFF *tif, uint32_t strip, void *data, tmsize_t cc)
 {
     TIFFSavedStriles saved;
+    tmsize_t size;
     TIFFSetAsideStriles(tif, &saved);
-    const tmsize_t size = TIFFPutRawStrip(tif, strip, data, cc);
+    size = TIFFPutRawStrip(tif, strip, data, cc);
     TIFFSettleStriles(tif, &saved, size > 0);
     return (size);
 }
@@ -2021,8 +2037,9 @@ tmsize_t TIFFWriteRawStrip(TIFF *tif, uint32_t strip, void *data, tmsize_t cc)
 tmsize_t TIFFWriteEncodedTile(TIFF *tif, uint32_t tile, void *data, tmsize_t cc)
 {
     TIFFSavedStriles saved;
+    tmsize_t size;
     TIFFSetAsideStriles(tif, &saved);
-    const tmsize_t size = TIFFPutEncodedTile(tif, tile, data, cc);
+    size = TIFFPutEncodedTile(tif, tile, data, cc);
     TIFFSettleStriles(tif, &saved, size > 0);
     return (size);
 }
@@ -2039,8 +2056,9 @@ tmsize_t TIFFWriteEncodedTile(TIFF *tif, uint32_t tile, void *data, tmsize_t cc)
 tmsize_t TIFFWriteRawTile(TIFF *tif, uint32_t tile, void *data, tmsize_t cc)
 {
     TIFFSavedStriles saved;
+    tmsize_t size;
     TIFFSetAsideStriles(tif, &saved);
-    const tmsize_t size = TIFFPutRawTile(tif, tile, data, cc);
+    size = TIFFPutRawTile(tif, tile, data, cc);
     TIFFSettleStriles(tif, &saved, size > 0);
     return (size);
 }
@@ -2153,6 +2171,8 @@ static int TIFFGrowStrips(TIFF *tif, uint32_t delta, const char *module)
     TIFFDirectory *td = &tif->tif_dir;
     uint64_t *new_stripoffset;
     uint64_t *new_stripbytecount;
+    uint64_t new_nstrips;
+    tmsize_t arrays_size;
 
     assert(td->td_planarconfig == PLANARCONFIG_CONTIG);
     /*
@@ -2161,7 +2181,7 @@ static int TIFFGrowStrips(TIFF *tif, uint32_t delta, const char *module)
      * serialised tag, and compute the in-memory size of the arrays with an
      * overflow check so that it cannot wrap on 32-bit platforms.
      */
-    const uint64_t new_nstrips = (uint64_t)td->td_nstrips + delta;
+    new_nstrips = (uint64_t)td->td_nstrips + delta;
     if (new_nstrips >=
         0x80000000U / ((tif->tif_flags & TIFF_BIGTIFF) ? 0x8U : 0x4U))
     {
@@ -2169,7 +2189,7 @@ static int TIFFGrowStrips(TIFF *tif, uint32_t delta, const char *module)
                       "Too large Strip/Tile Offsets/ByteCounts arrays");
         return (0);
     }
-    const tmsize_t arrays_size = _TIFFMultiplySSize(
+    arrays_size = _TIFFMultiplySSize(
         tif, (tmsize_t)new_nstrips, (tmsize_t)sizeof(uint64_t), module);
     if (arrays_size == 0)
     {

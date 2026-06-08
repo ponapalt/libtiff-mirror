@@ -355,7 +355,7 @@ static int TIFFDefaultTransferFunction(TIFF *tif, TIFFDirectory *td)
         return 0;
     }
 
-    n = (tmsize_t)(1ULL << td->td_bitspersample);
+    n = (tmsize_t)((uint64_t)1 << td->td_bitspersample);
     nbytes = (tmsize_t)((uint64_t)n * sizeof(uint16_t));
     tf[0] = (uint16_t *)_TIFFmallocExt(tif, nbytes);
     if (tf[0] == NULL)
@@ -453,7 +453,7 @@ static int TIFFDefaultRefBlackWhite(TIFF *tif, TIFFDirectory *td)
             if (td->td_bitspersample < 64)
             {
                 td->td_refblackwhite[2 * i + 1] =
-                    (float)((1ULL << td->td_bitspersample) - 1ULL);
+                    (float)(int64_t)(((uint64_t)1 << td->td_bitspersample) - 1);
             }
             else
             {
@@ -643,6 +643,7 @@ int TIFFVGetFieldDefaulted(TIFF *tif, uint32_t tag, va_list ap)
         case TIFFTAG_TRANSFERFUNCTION:
         {
             const int three = td->td_samplesperpixel - td->td_extrasamples > 1;
+            int i;
             /* A default built earlier no longer fits when BitsPerSample or
              * the number of colour samples changed since: discard it and
              * build it again (#1156). Only a generated default: a curve the
@@ -655,7 +656,7 @@ int TIFFVGetFieldDefaulted(TIFF *tif, uint32_t tag, va_list ap)
                                                       << td->td_bitspersample ||
                  (three && td->td_transferfunction[1] == NULL)))
             {
-                for (int i = 0; i < 3; i++)
+                for (i = 0; i < 3; i++)
                 {
                     _TIFFfreeExt(tif, td->td_transferfunction[i]);
                     td->td_transferfunction[i] = NULL;

@@ -819,6 +819,10 @@ int TIFFReadRGBAImage(TIFF *tif, uint32_t rwidth, uint32_t rheight,
 static int setorientation(TIFFRGBAImage *img)
 {
     static const char module[] = "setorientation";
+    static const char warnMsg[] =
+        "%s: TIFFRGBAImage cannot rotate but only flip. Therefore, image "
+        "pixel will be moved to %s corner of the raster matrix as origin "
+        "but the image pixel orientation will result in %s";
     int flip_ret = 0;
     if (checkedOrientation(img->req_orientation) == 0)
     {
@@ -933,10 +937,6 @@ static int setorientation(TIFFRGBAImage *img)
      * two dimensional "raster" matrix the image will be moved
      * (i.e. which raster-corner will be the raster origin).
      */
-    static const char warnMsg[] =
-        "%s: TIFFRGBAImage cannot rotate but only flip. Therefore, image "
-        "pixel will be moved to %s corner of the raster matrix as origin "
-        "but the image pixel orientation will result in %s";
     if ((img->req_orientation <= ORIENTATION_BOTLEFT) &&
         (img->orientation >= ORIENTATION_LEFTTOP))
     {
@@ -1004,6 +1004,7 @@ static int calcCopyToRasterParameter(TIFFRGBAImage *img, uint32_t *raster,
                                      bool isTiled, uint32_t tilewidth,
                                      const char *funcName)
 {
+    uint32_t cpywidth;
     /* If the raster height is smaller than the image height,
      * or if there is a row_offset, adapt the number of lines to be copied. */
     if (img->row_offset < 0 || (uint32_t)img->row_offset >= img->height)
@@ -1069,7 +1070,7 @@ static int calcCopyToRasterParameter(TIFFRGBAImage *img, uint32_t *raster,
      * Tiled images are read tile by tile and therefore toskew has to be
      * calculated using tile-width.
      */
-    const uint32_t cpywidth = isTiled ? tilewidth : *pwcpy;
+    cpywidth = isTiled ? tilewidth : *pwcpy;
     if (*pflip & FLIP_VERTICALLY)
     {
         if ((int64_t)rwidth + cpywidth > INT_MAX)
@@ -1191,6 +1192,11 @@ static int gtTileContig(TIFFRGBAImage *img, uint32_t *raster, uint32_t rwidth,
                         uint32_t rheight)
 {
     static const char module[] = "gtTileContig";
+    int ycbcr_subsampled;
+    uint16_t ycbcr_ss_h;
+    uint16_t ycbcr_ss_v;
+    uint32_t ycbcr_bpr;
+    uint32_t ycbcr_bsz;
     TIFF *tif = img->tif;
     tileContigRoutine put = img->put.contig;
     uint32_t col, row, y, rowstoread;
@@ -1258,10 +1264,10 @@ static int gtTileContig(TIFFRGBAImage *img, uint32_t *raster, uint32_t rwidth,
     }
 
     /* Determine if YCbCr subsampling requires block-aware pos calculation. */
-    int ycbcr_subsampled = 0;
-    uint16_t ycbcr_ss_h = 1, ycbcr_ss_v = 1;
-    uint32_t ycbcr_bpr = 0; /* blocks per tile row */
-    uint32_t ycbcr_bsz = 0; /* bytes per block */
+    ycbcr_subsampled = 0;
+    ycbcr_ss_h = 1, ycbcr_ss_v = 1;
+    ycbcr_bpr = 0; /* blocks per tile row */
+    ycbcr_bsz = 0; /* bytes per block */
     if (img->photometric == PHOTOMETRIC_YCBCR && !isUpSampled(tif))
     {
         TIFFGetFieldDefaulted(tif, TIFFTAG_YCBCRSUBSAMPLING, &ycbcr_ss_h,
@@ -1302,8 +1308,13 @@ static int gtTileContig(TIFFRGBAImage *img, uint32_t *raster, uint32_t rwidth,
         /* wcpy: only write imagewidth if raster is bigger. */
         while (tocol < wcpy)
         {
-            void *vbuf = buf;
-            const tmsize_t nread = _TIFFReadTileAndAllocBuffer(
+            uint32_t trow;
+            uint64_t pos64;
+            tmsize_t roffset;
+            void *vbuf;
+            tmsize_t nread;
+            vbuf = buf;
+            nread = _TIFFReadTileAndAllocBuffer(
                 tif, &vbuf, bufsize, col, row + (uint32_t)img->row_offset, 0,
                 0);
             buf = (unsigned char *)vbuf;
@@ -1317,8 +1328,7 @@ static int gtTileContig(TIFFRGBAImage *img, uint32_t *raster, uint32_t rwidth,
              * cannot wrap on 32-bit builds, and reject a start offset that
              * lies outside the tile buffer. This only validates where the
              * put routine starts reading, not how far it reads. */
-            const uint32_t trow = (row + (uint32_t)img->row_offset) % th;
-            uint64_t pos64;
+            trow = (row + (uint32_t)img->row_offset) % th;
             if (ycbcr_subsampled)
             {
                 pos64 = (uint64_t)(trow / ycbcr_ss_v) * ycbcr_bpr * ycbcr_bsz +
@@ -1360,7 +1370,7 @@ static int gtTileContig(TIFFRGBAImage *img, uint32_t *raster, uint32_t rwidth,
                     break;
                 }
             }
-            tmsize_t roffset = (tmsize_t)y * rwidth + tocol;
+            roffset = (tmsize_t)y * rwidth + tocol;
             (*put)(img, p_raster_start + roffset, tocol, y, this_tw, nrow,
                    fromskew, this_toskew, buf + pos);
             tocol += this_tw;
@@ -1542,6 +1552,10 @@ static int gtTileSeparate(TIFFRGBAImage *img, uint32_t *raster, uint32_t rwidth,
         while (tocol < wcpy)
         {
             tmsize_t nread;
+            uint32_t trow;
+            tmsize_t trowsize;
+            uint64_t pos64;
+            tmsize_t roffset;
             if (buf == NULL)
             {
                 void *vbuf = NULL;
@@ -1617,14 +1631,14 @@ static int gtTileSeparate(TIFFRGBAImage *img, uint32_t *raster, uint32_t rwidth,
             /* Compute the tile-internal start offset in 64-bit as in
              * gtTileContig(). Each sample plane is tilesize bytes, so the
              * offset must lie within one plane. */
-            const uint32_t trow = (row + (uint32_t)img->row_offset) % th;
-            const tmsize_t trowsize = TIFFTileRowSize(tif);
+            trow = (row + (uint32_t)img->row_offset) % th;
+            trowsize = TIFFTileRowSize(tif);
             if (trowsize <= 0)
             {
                 ret = 0;
                 break;
             }
-            const uint64_t pos64 =
+            pos64 =
                 (uint64_t)trow * (uint64_t)trowsize +
                 ((uint64_t)(uint32_t)fromskew * img->bitspersample) / 8;
             if (pos64 >= (uint64_t)tilesize)
@@ -1650,7 +1664,7 @@ static int gtTileSeparate(TIFFRGBAImage *img, uint32_t *raster, uint32_t rwidth,
                     break;
                 }
             }
-            tmsize_t roffset = (tmsize_t)y * rwidth + tocol;
+            roffset = (tmsize_t)y * rwidth + tocol;
             (*put)(img, p_raster_start + roffset, tocol, y, this_tw, nrow,
                    fromskew, this_toskew, p0 + pos, p1 + pos, p2 + pos,
                    alpha ? pa + pos : NULL);
@@ -1851,7 +1865,12 @@ static int gtStripContig(TIFFRGBAImage *img, uint32_t *raster, uint32_t rwidth,
 
     for (row = 0; row < hcpy; row += nrow)
     {
+        uint32_t row_in_strip;
+        uint64_t pos64;
+        tmsize_t roffset;
         uint32_t temp;
+        void *vbuf;
+        tmsize_t nread;
         /* rowstoread = number of rows within current strip from
          * current row till end of strip.
          * -> rowsFromRowToStripEnd */
@@ -1876,8 +1895,8 @@ static int gtStripContig(TIFFRGBAImage *img, uint32_t *raster, uint32_t rwidth,
                           TIFFFileName(tif));
             return 0;
         }
-        void *vbuf = buf;
-        const tmsize_t nread = _TIFFReadEncodedStripAndAllocBuffer(
+        vbuf = buf;
+        nread = _TIFFReadEncodedStripAndAllocBuffer(
             tif, TIFFComputeStrip(tif, (row + (uint32_t)img->row_offset), 0),
             &vbuf, maxstripsize, size_to_read);
         buf = (unsigned char *)vbuf;
@@ -1891,9 +1910,8 @@ static int gtStripContig(TIFFRGBAImage *img, uint32_t *raster, uint32_t rwidth,
          * Compute it in 64-bit so that it cannot wrap on 32-bit builds, and
          * reject a start offset that lies outside the strip buffer. This
          * only validates where the put routine starts reading. */
-        const uint32_t row_in_strip =
+        row_in_strip =
             (row + (uint32_t)img->row_offset) % rowsperstrip;
-        uint64_t pos64;
         if (ycbcr_subsampled)
         {
             pos64 = (uint64_t)(row_in_strip / subsamplingver) * ycbcr_bpr *
@@ -1917,7 +1935,7 @@ static int gtStripContig(TIFFRGBAImage *img, uint32_t *raster, uint32_t rwidth,
         }
         pos = (tmsize_t)pos64;
         /* roffset = offset into raster, where to write. */
-        tmsize_t roffset = (tmsize_t)y * rwidth;
+        roffset = (tmsize_t)y * rwidth;
         (*put)(img, p_raster_start + roffset, 0, y, wcpy, nrow, fromskew,
                toskew, buf + pos);
         /* y = row-index into image area within raster where to write
@@ -2071,7 +2089,10 @@ static int gtStripSeparate(TIFFRGBAImage *img, uint32_t *raster,
     fromskew = (int32_t)(wcpy < img->width ? img->width - wcpy : 0);
     for (row = 0; row < hcpy; row += nrow)
     {
+        uint64_t pos64;
+        tmsize_t roffset;
         uint32_t temp;
+        tmsize_t nread;
         rowstoread =
             rowsperstrip - ((row + (uint32_t)img->row_offset) % rowsperstrip);
         nrow = row + rowstoread > hcpy ? hcpy - row : rowstoread;
@@ -2083,7 +2104,6 @@ static int gtStripSeparate(TIFFRGBAImage *img, uint32_t *raster,
                           TIFFFileName(tif));
             return 0;
         }
-        tmsize_t nread;
         if (buf == NULL)
         {
             void *vbuf = NULL;
@@ -2156,7 +2176,7 @@ static int gtStripSeparate(TIFFRGBAImage *img, uint32_t *raster,
          * multiplied by img->samplesperpixel. Compute it in 64-bit as in
          * gtStripContig(); each sample plane is stripsize bytes, so the
          * offset must lie within one plane. */
-        const uint64_t pos64 =
+        pos64 =
             (uint64_t)((row + (uint32_t)img->row_offset) % rowsperstrip) *
                 (uint64_t)scanline +
             ((uint64_t)(uint32_t)img->col_offset * img->bitspersample) / 8;
@@ -2168,7 +2188,7 @@ static int gtStripSeparate(TIFFRGBAImage *img, uint32_t *raster,
             break;
         }
         pos = (tmsize_t)pos64;
-        tmsize_t roffset = (tmsize_t)y * rwidth;
+        roffset = (tmsize_t)y * rwidth;
         (*put)(img, p_raster_start + roffset, 0, y, wcpy, nrow, fromskew,
                toskew, p0 + pos, p1 + pos, p2 + pos,
                (alpha ? (pa + pos) : NULL));
@@ -3043,11 +3063,12 @@ DECLAREContigPutFunc(put4bitbwtile)
  */
 DECLAREContigPutFunc(putRGBcontig8bittile)
 {
+    tmsize_t fromskewLocal;
     int samplesperpixel = img->samplesperpixel;
 
     (void)x;
     (void)y;
-    const tmsize_t fromskewLocal =
+    fromskewLocal =
         (tmsize_t)fromskew * (tmsize_t)samplesperpixel;
     for (; h > 0; --h)
     {
@@ -3093,11 +3114,12 @@ DECLAREContigPutFunc(putRGBcontig8bittile)
  */
 DECLAREContigPutFunc(putRGBAAcontig8bittile)
 {
+    tmsize_t fromskewLocal;
     int samplesperpixel = img->samplesperpixel;
 
     (void)x;
     (void)y;
-    const tmsize_t fromskewLocal =
+    fromskewLocal =
         (tmsize_t)fromskew * (tmsize_t)samplesperpixel;
     for (; h > 0; --h)
     {
@@ -3143,9 +3165,10 @@ DECLAREContigPutFunc(putRGBAAcontig8bittile)
  */
 DECLAREContigPutFunc(putRGBUAcontig8bittile)
 {
+    tmsize_t fromskewLocal;
     int samplesperpixel = img->samplesperpixel;
     (void)y;
-    const tmsize_t fromskewLocal =
+    fromskewLocal =
         (tmsize_t)fromskew * (tmsize_t)samplesperpixel;
     for (; h > 0; --h)
     {
@@ -3199,12 +3222,13 @@ DECLAREContigPutFunc(putRGBUAcontig8bittile)
  */
 DECLAREContigPutFunc(putRGBcontig16bittile)
 {
+    tmsize_t fromskewLocal;
     int samplesperpixel = img->samplesperpixel;
     /* The strip or tile buffer is allocated, and holds whole 16-bit
      * samples, so the sample pointers are aligned. */
     uint16_t *wp = TIFF_ALIGNED_CAST(uint16_t *, pp);
     (void)y;
-    const tmsize_t fromskewLocal =
+    fromskewLocal =
         (tmsize_t)fromskew * (tmsize_t)samplesperpixel;
     for (; h > 0; --h)
     {
@@ -3254,12 +3278,13 @@ DECLAREContigPutFunc(putRGBcontig16bittile)
  */
 DECLAREContigPutFunc(putRGBAAcontig16bittile)
 {
+    tmsize_t fromskewLocal;
     int samplesperpixel = img->samplesperpixel;
     /* The strip or tile buffer is allocated, and holds whole 16-bit
      * samples, so the sample pointers are aligned. */
     uint16_t *wp = TIFF_ALIGNED_CAST(uint16_t *, pp);
     (void)y;
-    const tmsize_t fromskewLocal =
+    fromskewLocal =
         (tmsize_t)fromskew * (tmsize_t)samplesperpixel;
     for (; h > 0; --h)
     {
@@ -3309,12 +3334,13 @@ DECLAREContigPutFunc(putRGBAAcontig16bittile)
  */
 DECLAREContigPutFunc(putRGBUAcontig16bittile)
 {
+    tmsize_t fromskewLocal;
     int samplesperpixel = img->samplesperpixel;
     /* The strip or tile buffer is allocated, and holds whole 16-bit
      * samples, so the sample pointers are aligned. */
     uint16_t *wp = TIFF_ALIGNED_CAST(uint16_t *, pp);
     (void)y;
-    const tmsize_t fromskewLocal =
+    fromskewLocal =
         (tmsize_t)fromskew * (tmsize_t)samplesperpixel;
     for (; h > 0; --h)
     {
@@ -3370,12 +3396,13 @@ DECLAREContigPutFunc(putRGBUAcontig16bittile)
  */
 DECLAREContigPutFunc(putRGBcontig8bitCMYKtile)
 {
+    tmsize_t fromskewLocal;
     int samplesperpixel = img->samplesperpixel;
     uint16_t r, g, b, k;
 
     (void)x;
     (void)y;
-    const tmsize_t fromskewLocal =
+    fromskewLocal =
         (tmsize_t)fromskew * (tmsize_t)samplesperpixel;
     for (; h > 0; --h)
     {
@@ -3424,12 +3451,13 @@ DECLAREContigPutFunc(putRGBcontig8bitCMYKtile)
  */
 DECLAREContigPutFunc(putRGBcontig8bitCMYKMaptile)
 {
+    tmsize_t fromskewLocal;
     int samplesperpixel = img->samplesperpixel;
     TIFFRGBValue *Map = img->Map;
     unsigned int r, g, b, k;
 
     (void)y;
-    const tmsize_t fromskewLocal =
+    fromskewLocal =
         (tmsize_t)fromskew * (tmsize_t)samplesperpixel;
     for (; h > 0; --h)
     {
@@ -4148,6 +4176,7 @@ DECLAREContigPutFunc(putcontig8bitCIELab16Neutral)
  */
 DECLAREContigPutFunc(putcontig8bitYCbCr44tile)
 {
+    tmsize_t fromskewLocal;
     uint32_t *cp1 = cp + w + toskew;
     uint32_t *cp2 = cp1 + w + toskew;
     uint32_t *cp3 = cp2 + w + toskew;
@@ -4155,7 +4184,7 @@ DECLAREContigPutFunc(putcontig8bitYCbCr44tile)
 
     (void)y;
     /* adjust fromskew */
-    const tmsize_t fromskewLocal =
+    fromskewLocal =
         (tmsize_t)(fromskew / 4) * (tmsize_t)(4 * 4 + 2);
     if ((h & 3) == 0 && (w & 3) == 0)
     {
@@ -4336,11 +4365,12 @@ DECLAREContigPutFunc(putcontig8bitYCbCr44tile)
  */
 DECLAREContigPutFunc(putcontig8bitYCbCr42tile)
 {
+    tmsize_t fromskewLocal;
     uint32_t *cp1 = cp + w + toskew;
     const tmsize_t incr = 2 * (tmsize_t)toskew + (tmsize_t)w;
 
     (void)y;
-    const tmsize_t fromskewLocal =
+    fromskewLocal =
         (tmsize_t)(fromskew / 4) * (tmsize_t)(4 * 2 + 2);
     if ((w & 3) == 0 && (h & 1) == 0)
     {
@@ -4479,8 +4509,9 @@ DECLAREContigPutFunc(putcontig8bitYCbCr42tile)
  */
 DECLAREContigPutFunc(putcontig8bitYCbCr41tile)
 {
+    tmsize_t fromskewLocal;
     (void)y;
-    const tmsize_t fromskewLocal =
+    fromskewLocal =
         (tmsize_t)(fromskew / 4) * (tmsize_t)(4 * 1 + 2);
     do
     {
@@ -4562,10 +4593,11 @@ DECLAREContigPutFunc(putcontig8bitYCbCr41tile)
  */
 DECLAREContigPutFunc(putcontig8bitYCbCr22tile)
 {
+    tmsize_t fromskewLocal;
     uint32_t *cp2;
     const tmsize_t incr = 2 * (tmsize_t)toskew + (tmsize_t)w;
     (void)y;
-    const tmsize_t fromskewLocal =
+    fromskewLocal =
         (tmsize_t)(fromskew / 2) * (tmsize_t)(2 * 2 + 2);
     cp2 = cp + w + toskew;
     while (h >= 2)
@@ -4655,8 +4687,9 @@ DECLAREContigPutFunc(putcontig8bitYCbCr22tile)
  */
 DECLAREContigPutFunc(putcontig8bitYCbCr21tile)
 {
+    tmsize_t fromskewLocal;
     (void)y;
-    const tmsize_t fromskewLocal =
+    fromskewLocal =
         (tmsize_t)(fromskew / 2) * (tmsize_t)(2 * 1 + 2);
     do
     {
@@ -4723,10 +4756,11 @@ DECLAREContigPutFunc(putcontig8bitYCbCr21tile)
  */
 DECLAREContigPutFunc(putcontig8bitYCbCr12tile)
 {
+    tmsize_t fromskewLocal;
     uint32_t *cp2;
     const tmsize_t incr = 2 * (tmsize_t)toskew + (tmsize_t)w;
     (void)y;
-    const tmsize_t fromskewLocal =
+    fromskewLocal =
         (tmsize_t)(fromskew / 1) * (tmsize_t)(1 * 2 + 2);
     cp2 = cp + w + toskew;
     while (h >= 2)
@@ -4794,8 +4828,9 @@ DECLAREContigPutFunc(putcontig8bitYCbCr12tile)
  */
 DECLAREContigPutFunc(putcontig8bitYCbCr11tile)
 {
+    tmsize_t fromskewLocal;
     (void)y;
-    const tmsize_t fromskewLocal =
+    fromskewLocal =
         (tmsize_t)(fromskew / 1) * (tmsize_t)(1 * 1 + 2);
     do
     {
@@ -5122,6 +5157,8 @@ static tileContigRoutine initCIELabConversion(TIFFRGBAImage *img)
 
     float *whitePoint;
     float refWhite[3];
+    TIFFDisplay display;
+    int adapted;
 
     TIFFGetFieldDefaulted(img->tif, TIFFTAG_WHITEPOINT, &whitePoint);
     if (TIFF_FLOAT_EQ(whitePoint[1], 0.0f))
@@ -5149,8 +5186,7 @@ static tileContigRoutine initCIELabConversion(TIFFRGBAImage *img)
     /* Convert for the sRGB display description, adapted to the reference
      * white.  Without an adaptation (an implausible white point), convert
      * unadapted, and do not make neutral pixels equal. */
-    TIFFDisplay display;
-    const int adapted = cielabAdaptDisplay(&display_sRGB, refWhite, &display);
+    adapted = cielabAdaptDisplay(&display_sRGB, refWhite, &display);
     if (!adapted)
     {
         display = display_sRGB;
@@ -5167,11 +5203,13 @@ static tileContigRoutine initCIELabConversion(TIFFRGBAImage *img)
 
     if (img->bitspersample == 8)
     {
-        return adapted ? putcontig8bitCIELab8Neutral : putcontig8bitCIELab8;
+        return adapted ? &putcontig8bitCIELab8Neutral
+                       : &putcontig8bitCIELab8;
     }
     else if (img->bitspersample == 16)
     {
-        return adapted ? putcontig8bitCIELab16Neutral : putcontig8bitCIELab16;
+        return adapted ? &putcontig8bitCIELab16Neutral
+                       : &putcontig8bitCIELab16;
     }
     return NULL;
 }
@@ -5573,19 +5611,19 @@ static tileContigRoutine ycbcrContigPutRoutine(uint16_t hor, uint16_t ver)
     switch (((uint32_t)hor << 4) | ver)
     {
         case 0x44:
-            return putcontig8bitYCbCr44tile;
+            return &putcontig8bitYCbCr44tile;
         case 0x42:
-            return putcontig8bitYCbCr42tile;
+            return &putcontig8bitYCbCr42tile;
         case 0x41:
-            return putcontig8bitYCbCr41tile;
+            return &putcontig8bitYCbCr41tile;
         case 0x22:
-            return putcontig8bitYCbCr22tile;
+            return &putcontig8bitYCbCr22tile;
         case 0x21:
-            return putcontig8bitYCbCr21tile;
+            return &putcontig8bitYCbCr21tile;
         case 0x12:
-            return putcontig8bitYCbCr12tile;
+            return &putcontig8bitYCbCr12tile;
         case 0x11:
-            return putcontig8bitYCbCr11tile;
+            return &putcontig8bitYCbCr11tile;
         default:
             return NULL;
     }
@@ -5609,7 +5647,7 @@ static tileSeparateRoutine ycbcrSeparatePutRoutine(uint16_t hor, uint16_t ver)
 {
     if (hor == 1 && ver == 1)
     {
-        return putseparate8bitYCbCr11tile;
+        return &putseparate8bitYCbCr11tile;
     }
     return NULL;
 }

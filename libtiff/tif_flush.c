@@ -140,12 +140,15 @@ int TIFFForceStrileArrayWriting(TIFF *tif)
     }
 
     if (_TIFFRewriteField(tif,
-                          isTiled ? TIFFTAG_TILEOFFSETS : TIFFTAG_STRIPOFFSETS,
-                          TIFF_LONG8, tif->tif_dir.td_nstrips,
+                          (uint16_t)(isTiled ? TIFFTAG_TILEOFFSETS
+                                             : TIFFTAG_STRIPOFFSETS),
+                          TIFF_LONG8, (tmsize_t)tif->tif_dir.td_nstrips,
                           tif->tif_dir.td_stripoffset_p) &&
         _TIFFRewriteField(
-            tif, isTiled ? TIFFTAG_TILEBYTECOUNTS : TIFFTAG_STRIPBYTECOUNTS,
-            TIFF_LONG8, tif->tif_dir.td_nstrips,
+            tif,
+            (uint16_t)(isTiled ? TIFFTAG_TILEBYTECOUNTS
+                                : TIFFTAG_STRIPBYTECOUNTS),
+            TIFF_LONG8, (tmsize_t)tif->tif_dir.td_nstrips,
             tif->tif_dir.td_stripbytecount_p))
     {
         tif->tif_flags &= ~TIFF_DIRTYSTRIP;
@@ -162,6 +165,8 @@ int _TIFFCheckYCbCrScanlineRows(TIFF *tif)
 {
     const TIFFDirectory *td = &tif->tif_dir;
     uint16_t vs = 1;
+    uint64_t first;
+    uint32_t end;
 
     if (td->td_scanlinestrip == NOSTRIP ||
         !_TIFFIsPackedYCbCrScanline(tif, &vs))
@@ -169,10 +174,10 @@ int _TIFFCheckYCbCrScanlineRows(TIFF *tif)
         return 1;
     }
     /* Packed data is contiguous, so the strips are those of one plane. */
-    const uint64_t first = (uint64_t)td->td_scanlinestrip * td->td_rowsperstrip;
+    first = (uint64_t)td->td_scanlinestrip * td->td_rowsperstrip;
     /* The rows the strip holds: td_row is only the next row to write, which
      * is earlier after a row was written again. */
-    const uint32_t end = td->td_scanlinerowend;
+    end = td->td_scanlinerowend;
     if (end > first && (end - first) % vs != 0)
     {
         TIFFErrorExtR(tif, "_TIFFCheckYCbCrScanlineRows",
